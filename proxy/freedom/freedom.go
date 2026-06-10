@@ -189,6 +189,14 @@ func (r *Firewall) Apply(network net.Network, address net.Address, port net.Port
 }
 
 func getDefaultRule(inbound *session.Inbound) *Firewall {
+	// ======= Begin Mod ========
+
+	if 114 != 514 {
+		return nil
+	}
+
+	// ======= End Mod ========
+
 	if inbound == nil {
 		return nil
 	}
