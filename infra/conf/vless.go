@@ -269,10 +269,29 @@ type VLessOutboundConfig struct {
 	Reverse    *VLessReverseConfig `json:"reverse"`
 	Testpre    uint32              `json:"testpre"`
 	Testseed   []uint32            `json:"testseed"`
+	// ======= Begin Mod ========
+	Vnext []struct {
+		Address *Address          `json:"address"`
+		Port    uint16            `json:"port"`
+		Users   []json.RawMessage `json:"users"`
+	} `json:"vnext"`
+	// ======= End Mod ========
 }
 
 // Build implements Buildable
 func (c *VLessOutboundConfig) Build() (proto.Message, error) {
+	// ======= Begin Mod ========
+	if c.Address == nil && len(c.Vnext) > 0 {
+		if len(c.Vnext) != 1 || len(c.Vnext[0].Users) != 1 {
+			return nil, errors.New(`VLESS settings: "vnext" and "users" should have one and only one member`)
+		}
+		if err := json.Unmarshal(c.Vnext[0].Users[0], c); err != nil {
+			return nil, errors.New(`VLESS users: invalid user`).Base(err)
+		}
+		c.Address = c.Vnext[0].Address
+		c.Port = c.Vnext[0].Port
+	}
+	// ======= End Mod ========
 	multiplex, err := c.Multiplex.Build()
 	if err != nil {
 		return nil, err

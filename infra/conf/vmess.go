@@ -121,10 +121,29 @@ type VMessOutboundConfig struct {
 	Security    string           `json:"security"`
 	Experiments string           `json:"experiments"`
 	Multiplex   *MultiplexConfig `json:"multiplex"`
+	// ======= Begin Mod ========
+	Receivers []struct {
+		Address *Address          `json:"address"`
+		Port    uint16            `json:"port"`
+		Users   []json.RawMessage `json:"users"`
+	} `json:"vnext"`
+	// ======= End Mod ========
 }
 
 // Build implements Buildable
 func (c *VMessOutboundConfig) Build() (proto.Message, error) {
+	// ======= Begin Mod ========
+	if c.Address == nil && len(c.Receivers) > 0 {
+		if len(c.Receivers) != 1 || len(c.Receivers[0].Users) != 1 {
+			return nil, errors.New(`VMess settings: "vnext" and "users" should have one and only one member`)
+		}
+		if err := json.Unmarshal(c.Receivers[0].Users[0], c); err != nil {
+			return nil, errors.New("invalid VMess user").Base(err)
+		}
+		c.Address = c.Receivers[0].Address
+		c.Port = c.Receivers[0].Port
+	}
+	// ======= End Mod ========
 	errors.PrintNonRemovalDeprecatedFeatureWarning("VMess (with no Forward Secrecy, etc.)", "VLESS Encryption")
 
 	multiplex, err := c.Multiplex.Build()
