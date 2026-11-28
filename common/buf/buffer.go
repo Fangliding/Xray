@@ -13,9 +13,11 @@ const (
 	// Size of a regular buffer.
 	Size = 16384
 )
+
 // ======== End Mod ========
 
 var ErrBufferFull = errors.New("buffer is full")
+
 // ownership represents the data owner of the buffer.
 type ownership uint8
 

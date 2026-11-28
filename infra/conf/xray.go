@@ -15,6 +15,8 @@ import (
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	core "github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/mod"
+	"github.com/xtls/xray-core/mod/mux"
 	"github.com/xtls/xray-core/proxy/freedom"
 	"github.com/xtls/xray-core/proxy/masque"
 	"github.com/xtls/xray-core/proxy/vless"
@@ -106,6 +108,25 @@ func (c *SniffingConfig) Build() (*proxyman.SniffingConfig, error) {
 		RouteOnly:           c.RouteOnly,
 	}, nil
 }
+
+// ======= Begin Mod ========
+type MuxConfig struct {
+	Enabled     bool  `json:"enabled"`
+	Concurrency int16 `json:"concurrency"`
+}
+
+// Build creates MultiplexingConfig, Concurrency < 0 completely disables mux.
+func (m *MuxConfig) Build() (mux.MultiplexingConfig, error) {
+	if m.Concurrency < 0 {
+		m.Enabled = false
+	}
+	return mux.MultiplexingConfig{
+		Enabled:     m.Enabled,
+		Concurrency: int32(m.Concurrency),
+	}, nil
+}
+
+// ======= End Mod ========
 
 type InboundDetourConfig struct {
 	Protocol       string           `json:"protocol"`
@@ -201,14 +222,16 @@ func (c *InboundDetourConfig) Build() (*core.InboundHandlerConfig, error) {
 }
 
 type OutboundDetourConfig struct {
-	Protocol       string           `json:"protocol"`
-	SendThrough    *string          `json:"sendThrough"`
-	Tag            string           `json:"tag"`
-	Settings       *json.RawMessage `json:"settings"`
-	StreamSetting  *StreamConfig    `json:"streamSettings"`
-	ProxySettings  *json.RawMessage `json:"proxySettings"`
-	LegacyMux      json.RawMessage  `json:"mux,omitempty"`
-	TargetStrategy string           `json:"targetStrategy"`
+	Protocol      string           `json:"protocol"`
+	SendThrough   *string          `json:"sendThrough"`
+	Tag           string           `json:"tag"`
+	Settings      *json.RawMessage `json:"settings"`
+	StreamSetting *StreamConfig    `json:"streamSettings"`
+	ProxySettings *json.RawMessage `json:"proxySettings"`
+	// ======= Begin Mod ========
+	MuxSettings *MuxConfig `json:"mux"`
+	// ======= End Mod ========
+	TargetStrategy string `json:"targetStrategy"`
 }
 
 func requiresTransportSecurity(address *Address) bool {
@@ -365,6 +388,16 @@ func (c *OutboundDetourConfig) Build() (*core.OutboundHandlerConfig, error) {
 		senderSettings.StreamSettings = ss
 	}
 
+	// ======= Begin Mod ========
+	if c.MuxSettings != nil {
+		ms, err := c.MuxSettings.Build()
+		if err != nil {
+			return nil, errors.New("failed to build Mux config").Base(err)
+		}
+		mod.InjectDataToProto(senderSettings, "MultiplexSettings", ms)
+	}
+	// ======= End Mod ========
+
 	settings := []byte("{}")
 	if c.Settings != nil {
 		settings = ([]byte)(*c.Settings)
@@ -372,9 +405,6 @@ func (c *OutboundDetourConfig) Build() (*core.OutboundHandlerConfig, error) {
 	rawConfig, err := outboundConfigLoader.LoadWithID(settings, c.Protocol)
 	if err != nil {
 		return nil, errors.New("failed to load outbound detour config for protocol ", c.Protocol).Base(err)
-	}
-	if c.LegacyMux != nil {
-		errors.LogWarning(context.Background(), `The legacy "mux" setting is ignored. To enable Multiplex for VLESS or VMess outbounds, use "settings.multiplex". If Multiplex is disabled, Xray will use ordinary outbound connections.`)
 	}
 	ts, err := rawConfig.(Buildable).Build()
 	if err != nil {

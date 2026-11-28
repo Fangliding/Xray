@@ -20,6 +20,8 @@ import (
 	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/features/policy"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/mod"
+	"github.com/xtls/xray-core/mod/mux"
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
@@ -61,6 +63,9 @@ type Handler struct {
 	proxy           proxy.Outbound
 	uplinkCounter   stats.Counter
 	downlinkCounter stats.Counter
+	// ======= Begin Mod ========
+	mux *mux.ClientManager
+	// ======= End Mod ========
 }
 
 // NewHandler creates a new Handler based on the given configuration.
@@ -114,6 +119,38 @@ func NewHandler(ctx context.Context, config *core.OutboundHandlerConfig) (outbou
 	}
 
 	h.proxy = proxyHandler
+
+	// ======= Begin Mod ========
+	if h.senderSettings != nil {
+		if config, ok := mod.AccessDataFromProto[mux.MultiplexingConfig](h.senderSettings, "MultiplexSettings"); ok && config.Enabled {
+			if config.Concurrency < 0 {
+				h.mux = &mux.ClientManager{Enabled: false}
+			}
+			if config.Concurrency == 0 {
+				config.Concurrency = 8 // same as before
+			}
+			if config.Concurrency > 0 && config.Concurrency < 128 && h.streamSettings != nil && h.streamSettings.ProtocolName == "xdrive" {
+				config.Concurrency = 128
+			}
+			if config.Concurrency > 0 {
+				h.mux = &mux.ClientManager{
+					Enabled: true,
+					Picker: &mux.IncrementalWorkerPicker{
+						Factory: &mux.DialingWorkerFactory{
+							Proxy:  proxyHandler,
+							Dialer: h,
+							Strategy: mux.ClientStrategy{
+								MaxConcurrency: uint32(config.Concurrency),
+								MaxReuseTimes:  65535,
+							},
+						},
+					},
+				}
+			}
+		}
+	}
+	// ======= End Mod ========
+
 	return h, nil
 }
 
@@ -156,6 +193,19 @@ func (h *Handler) Dispatch(ctx context.Context, link *transport.Link) {
 		link.Reader = &buf.EndpointOverrideReader{Reader: link.Reader, Dest: ob.Target.Address, OriginalDest: ob.OriginalTarget.Address}
 		link.Writer = &buf.EndpointOverrideWriter{Writer: link.Writer, Dest: ob.Target.Address, OriginalDest: ob.OriginalTarget.Address}
 	}
+
+	// ======= Begin Mod ========
+	if h.mux != nil && h.mux.Enabled {
+		if err := h.mux.Dispatch(ctx, link); err != nil {
+			err := errors.New("failed to process mux outbound traffic").Base(err)
+			session.SubmitOutboundErrorToOriginator(ctx, err)
+			errors.LogInfo(ctx, err.Error())
+			common.Interrupt(link.Writer)
+			common.Interrupt(link.Reader)
+		}
+		return
+	}
+	// ======= End Mod ========
 
 	err := h.proxy.Process(ctx, link, h)
 	var completion interface{ DeferWriterClose() bool }
@@ -256,6 +306,9 @@ func (h *Handler) Start() error {
 
 // Close implements common.Closable.
 func (h *Handler) Close() error {
+	// ======= Begin Mod ========
+	common.Close(h.mux)
+	// ======= End Mod ========
 	common.Close(h.proxy)
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/xtls/xray-core/features/policy"
 	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/mod/mux"
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport/internet"
 	"google.golang.org/protobuf/proto"
@@ -49,6 +50,9 @@ type AlwaysOnInboundHandler struct {
 	proxy          proxy.Inbound
 	workers        []worker
 	tag            string
+	// ======= Begin Mod ========
+	mux *mux.Server
+	// ======= End Mod ========
 }
 
 func NewAlwaysOnInboundHandler(ctx context.Context, tag string, receiverConfig *proxyman.ReceiverConfig, proxyConfig interface{}) (*AlwaysOnInboundHandler, error) {
@@ -91,6 +95,10 @@ func NewAlwaysOnInboundHandler(ctx context.Context, tag string, receiverConfig *
 		proxy:          p,
 		tag:            tag,
 	}
+	// ======= Begin Mod ========
+	h.mux = mux.NewServer(ctx)
+	dispatcher.Dispatcher = h.mux
+	// ======= End Mod ========
 
 	uplinkCounter, downlinkCounter := getStatCounter(core.MustFromContext(ctx), tag)
 
@@ -194,6 +202,9 @@ func (h *AlwaysOnInboundHandler) Close() error {
 	for _, worker := range h.workers {
 		errs = append(errs, worker.Close())
 	}
+	// ======= Begin Mod ========
+	errs = append(errs, h.mux.Close())
+	// ======= End Mod ========
 	errs = append(errs, common.Close(h.proxy))
 	if err := errors.Combine(errs...); err != nil {
 		return errors.New("failed to close all resources").Base(err)
